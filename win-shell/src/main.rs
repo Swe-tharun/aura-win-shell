@@ -9,9 +9,12 @@
 mod act;
 mod audio;
 mod capture;
+mod config;
+mod doctor;
 mod hotkey;
 mod interrupt;
 mod keystore;
+mod mcp;
 mod overlay;
 mod protocol;
 mod tray;
@@ -28,10 +31,22 @@ use ws_client::{send_json, WsHandle};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    let sub = args.get(1).map(|s| s.as_str());
 
-    // key subcommand: no tokio needed
-    if args.get(1).map(|s| s.as_str()) == Some("key") {
+    // Subcommands that don't need a full runtime
+    if sub == Some("key") {
         return key_cmd(&args);
+    }
+    if sub == Some("mcp") {
+        // MCP stdio server: suppress all log output (would corrupt JSON-RPC)
+        mcp::serve();
+        return Ok(());
+    }
+    if sub == Some("doctor") {
+        // Health check: needs a minimal runtime for async brain connectivity check
+        let cfg = config::load();
+        tokio::runtime::Runtime::new()?.block_on(doctor::run(&cfg));
+        return Ok(());
     }
 
     run_shell()
@@ -82,10 +97,14 @@ async fn run_shell() -> Result<()> {
 
     let args_vec: Vec<String> = std::env::args().collect();
     let spawn_brain = args_vec.iter().any(|a| a == "--spawn");
+
+    // Config: load freefall.toml, then allow CLI overrides
+    let cfg = config::load();
     let brain_url = args_vec
         .windows(2)
         .find(|w| w[0] == "--url")
         .map(|w| w[1].clone())
+        .or_else(|| cfg.brain.url.clone())
         .unwrap_or_else(|| ws_client::DEFAULT_BRAIN_URL.to_string());
 
     let _brain = if spawn_brain {
@@ -97,7 +116,7 @@ async fn run_shell() -> Result<()> {
 
     overlay::spawn();
 
-    let WsHandle { tx, session_id, events } = ws_client::connect(&brain_url)
+    let WsHandle { tx, session_id, events } = ws_client::connect(&brain_url, cfg.brain.model.clone())
         .await
         .context("WebSocket connect")?;
 

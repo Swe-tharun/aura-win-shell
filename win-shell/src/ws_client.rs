@@ -47,7 +47,7 @@ pub struct WsHandle {
 
 /// Connect to the brain, complete the session handshake, and start background
 /// pump tasks. Retries the TCP connection for up to CONNECT_TIMEOUT_S.
-pub async fn connect(url: &str) -> Result<WsHandle> {
+pub async fn connect(url: &str, model: Option<String>) -> Result<WsHandle> {
     let ws_stream = connect_with_retry(url).await?;
 
     let (mut write, mut read) = ws_stream.split();
@@ -63,6 +63,7 @@ pub async fn connect(url: &str) -> Result<WsHandle> {
             })
             .collect();
     }
+    create_data.model = model;
     let create_msg = ClientMsg::new("session.create", create_data)
         .to_json()
         .context("serialize session.create")?;

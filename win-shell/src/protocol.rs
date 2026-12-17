@@ -68,6 +68,8 @@ pub struct SessionCreateData {
     pub platform: &'static str,
     pub displays: Vec<DisplayInfo>,
     pub capabilities: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -90,6 +92,7 @@ impl Default for SessionCreateData {
             platform: "windows",
             displays: vec![DisplayInfo { id: 1, x: 0, y: 0, width: 1920, height: 1080, dpi: 96 }],
             capabilities: vec![],
+            model: None,
         }
     }
 }

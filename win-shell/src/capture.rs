@@ -317,23 +317,42 @@ fn setup_wgc(
     // ── FrameArrived callback ─────────────────────────────────────────────────
     let device_arc = Arc::new(device);
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
+    // Track pool size for resize detection; guarded by its own Mutex so the callback
+    // can update it without holding the frame state lock.
+    let pool_size = Arc::new(Mutex::new(size));
 
     let handler = {
         let tx = tx.clone();
         let device = device_arc.clone();
         let context = context.clone();
         let state = frame_state.clone();
+        let pool_size = pool_size.clone();
 
         TypedEventHandler::<Direct3D11CaptureFramePool, _>::new(
             move |pool: windows::core::Ref<'_, Direct3D11CaptureFramePool>, _| {
-                if let Some(pool) = pool.as_ref() {
-                    if let Ok(frame) = pool.TryGetNextFrame() {
-                        if let Err(e) =
-                            process_frame(&frame, &device, &context, &tx, &state, display_id)
-                        {
-                            warn!("frame error (display {display_id}): {e:#}");
-                        }
+                let Some(pool) = pool.as_ref() else { return Ok(()) };
+                let Ok(frame) = pool.TryGetNextFrame() else { return Ok(()) };
+
+                // ── Resize detection: skip frames while size is changing ──────────
+                // IDirect3DDevice is not Send, so Recreate must happen on the thread
+                // that owns the device. Here we simply drop mismatched frames; the
+                // staging texture in process_frame is re-allocated per-frame already.
+                if let Ok(content_size) = frame.ContentSize() {
+                    let mut ps = pool_size.lock().unwrap();
+                    if content_size.Width != ps.Width || content_size.Height != ps.Height {
+                        info!(
+                            display = display_id,
+                            old_w = ps.Width, old_h = ps.Height,
+                            new_w = content_size.Width, new_h = content_size.Height,
+                            "display resolution changed; skipping frame"
+                        );
+                        *ps = content_size;
+                        return Ok(());
                     }
+                }
+
+                if let Err(e) = process_frame(&frame, &device, &context, &tx, &state, display_id) {
+                    warn!("frame error (display {display_id}): {e:#}");
                 }
                 Ok(())
             },
